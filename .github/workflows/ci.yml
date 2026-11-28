@@ -1,0 +1,49 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test-build:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: trading
+          POSTGRES_PASSWORD: trading
+          POSTGRES_DB: trading_test
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U trading -d trading_test"
+          --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgres://trading:trading@localhost:5432/trading_test
+      DIRECT_DATABASE_URL: postgres://trading:trading@localhost:5432/trading_test
+      TEST_DATABASE_URL: postgres://trading:trading@localhost:5432/trading_test
+      JWT_SECRET: ci-only-test-secret
+      WEBHOOK_SECRET: ci-only-test-webhook-secret
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Migrate test database
+        run: npm run migrate
+
+      - name: Run tests
+        run: npm test -- --ci
+
+      - name: Build Docker image
+        run: docker build -t googletrade:${{ github.sha }} .
