@@ -9,7 +9,6 @@ const { z } = require('zod');
 const { Database } = require('./src/db');
 const { Engine, money } = require('./src/engine');
 
-// Application setup and middleware
 const app = express();
 const TICKER = 'GOOGLE';
 let engine, db;
@@ -21,7 +20,6 @@ app.use(
 app.use('/webhook/payment', express.raw({ type: '*/*', limit: '16kb' }));
 app.use(express.json({ limit: '16kb' }));
 
-// Request helpers
 const wrap = (fn) => (req, res, next) =>
   Promise.resolve()
     .then(() => fn(req, res))
@@ -57,7 +55,6 @@ function active() {
   return engine;
 }
 
-// Authentication and health routes
 const credentials = z
   .object({ email: z.email().max(254), password: z.string().min(10).max(128) })
   .strict();
@@ -104,7 +101,6 @@ app.post(
   })
 );
 
-// Orders and account balances
 const orderSchema = z
   .object({
     side: z.enum(['bid', 'ask']),
@@ -157,7 +153,6 @@ app.get(
   })
 );
 
-// Public market data
 app.get(
   '/depth',
   wrap(async (req, res) => res.json(active().book.depth()))
@@ -179,7 +174,6 @@ app.post(
   })
 );
 
-// Payment webhook
 app.post(
   '/webhook/payment',
   wrap(async (req, res) => {
@@ -224,7 +218,6 @@ app.post(
   })
 );
 
-// Centralized error handling
 app.use((err, req, res, next) => {
   if (err instanceof SyntaxError && 'body' in err)
     return res.status(400).json({ error: 'Invalid JSON' });
@@ -233,7 +226,6 @@ app.use((err, req, res, next) => {
   res.status(status).json({ error: status === 500 ? 'Internal error' : err.message });
 });
 
-// Startup and graceful shutdown
 async function start(env = process.env) {
   for (const key of ['DATABASE_URL', 'DIRECT_DATABASE_URL', 'JWT_SECRET', 'WEBHOOK_SECRET'])
     if (!env[key]) throw new Error(`Missing ${key}`);

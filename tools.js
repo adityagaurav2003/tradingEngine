@@ -1,4 +1,3 @@
-// Local maintenance commands. npm scripts select one command below.
 if (process.argv[2] === 'migrate') {
   const { Pool } = require('pg');
   const fs = require('fs');

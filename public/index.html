@@ -45,7 +45,6 @@
       .balance strong { display: block; margin: 5px 0; font-size: 21px; font-variant-numeric: tabular-nums; }
       .balance small { color: #8ca2ae; }
       .field-grid { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 12px; margin-bottom: 14px; }
-      .field-grid.three { grid-template-columns: repeat(3, minmax(0,1fr)); }
       .book { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
       .book h3 { margin: 0 0 8px; }
       .book .ask h3 { color: #ff9ba9; }
@@ -63,15 +62,15 @@
       .activity li { border-top: 1px solid #2a3c46; padding: 8px 0; font-size: 12px; color: #b8c8d0; }
       .activity li:first-child { border-top: 0; }
       footer { max-width: 1180px; margin: 8px auto 28px; padding: 0 20px; color: #7f939d; font-size: 12px; }
-      @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } .field-grid.three { grid-template-columns: 1fr 1fr; } }
-      @media (max-width: 480px) { .header { align-items: start; flex-direction: column; } .field-grid, .field-grid.three { grid-template-columns: 1fr; } }
+      @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } }
+      @media (max-width: 480px) { .header { align-items: start; flex-direction: column; } .field-grid { grid-template-columns: 1fr; } }
     </style>
     <script src="/app.js" defer></script>
   </head>
   <body>
-    <header><div class="header"><div><p class="eyebrow">Trading engine / browser demo</p><h1>GOOGLE Trade</h1></div><div class="status"><span id="status-dot" class="dot"></span><span id="status-text">Checking engine…</span></div></div></header>
+    <header><div class="header"><div><p class="eyebrow">GOOGLE / USD</p><h1>GOOGLE Trade</h1></div><div class="status"><span id="status-dot" class="dot"></span><span id="status-text">Checking engine…</span></div></div></header>
     <main>
-      <p class="intro">A simple console for demonstrating order matching, reservations, quotes, and cancellation. Trading uses GOOGLE shares and USD.</p>
+      <p class="intro">Buy and sell GOOGLE shares in USD.</p>
       <section class="card" aria-labelledby="connect-title">
         <h2 id="connect-title">1 · Connect demo accounts</h2>
         <p>Enter the <code>SEED_PASSWORD</code> from your local <code>.env</code> file. Docker Compose prepares both funded accounts whenever the API starts.</p>
@@ -85,15 +84,15 @@
       </section>
       <div class="grid" style="margin-top:16px">
         <div class="stack">
-          <section class="card"><h2>2 · Place an order</h2><p class="mini">Try a seller ask for 3 shares at $100, then a buyer bid for 1 share at $105. The trade uses the resting $100 price.</p><form id="order-form"><div class="field-grid"><label>Account<select id="order-account"><option value="seller">Seller</option><option value="buyer">Buyer</option></select></label><label>Side<select id="order-side"><option value="ask">Sell / ask</option><option value="bid">Buy / bid</option></select></label></div><div class="field-grid"><label>Limit price (USD)<input id="order-price" type="number" min="0.01" step="0.01" value="100" required /></label><label>Shares<input id="order-quantity" type="number" min="1" step="1" value="3" required /></label></div><button type="submit">Place order</button></form></section>
+          <section class="card"><h2>2 · Place an order</h2><p class="mini">Orders match at the resting price.</p><form id="order-form"><div class="field-grid"><label>Account<select id="order-account"><option value="seller">Seller</option><option value="buyer">Buyer</option></select></label><label>Side<select id="order-side"><option value="ask">Sell / ask</option><option value="bid">Buy / bid</option></select></label></div><div class="field-grid"><label>Limit price (USD)<input id="order-price" type="number" min="0.01" step="0.01" value="100" required /></label><label>Shares<input id="order-quantity" type="number" min="1" step="1" value="3" required /></label></div><button type="submit">Place order</button></form></section>
           <section class="card"><h2>3 · Quote and market depth</h2><form id="quote-form" class="row"><label>Action<select id="quote-side"><option value="bid">Buy</option><option value="ask">Sell</option></select></label><label>Shares<input id="quote-quantity" type="number" min="1" step="1" value="1" required /></label><button type="submit" class="secondary">Get quote</button></form><p id="quote-result" class="mini">A quote estimates the cost without placing an order.</p><div class="book"><div class="bid"><h3>Bids</h3><div id="bids" class="empty">No bids</div></div><div class="ask"><h3>Asks</h3><div id="asks" class="empty">No asks</div></div></div><button id="refresh" class="secondary" type="button" style="margin-top:14px">Refresh data</button></section>
         </div>
         <div class="stack">
-          <section class="card"><h2>Orders from this session</h2><p class="mini">Open or partially filled orders can be cancelled. Completed trades remain recorded.</p><div id="orders" class="empty">No orders placed yet.</div></section>
-          <section class="card"><h2>Activity</h2><ol id="activity" class="activity"><li>Connect accounts to begin the demo.</li></ol></section>
+          <section class="card"><h2>Orders from this session</h2><p class="mini">Cancel any unfilled quantity.</p><div id="orders" class="empty">No orders placed yet.</div></section>
+          <section class="card"><h2>Activity</h2><ol id="activity" class="activity"><li>No activity yet.</li></ol></section>
         </div>
       </div>
     </main>
-    <footer>Interview demo · All orders and balances come from the backend API. Refreshing this page clears the local activity list.</footer>
+    <footer>Reloading clears session activity. Restarting the local API resets demo balances and trading history.</footer>
   </body>
 </html>

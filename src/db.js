@@ -53,24 +53,6 @@ class Database {
     }
   }
 
-  async resetDemo() {
-    if (!this.owned) throw new Error('Trading engine ownership lost');
-    await this.direct.query('BEGIN');
-    try {
-      // Local interview mode starts with empty trading history, while keeping user IDs stable.
-      await this.direct.query(
-        'TRUNCATE payment_events, trades, orders, balances, snapshots, events RESTART IDENTITY'
-      );
-      await this.direct.query('UPDATE projection_cursor SET sequence=0 WHERE id=1');
-      await this.direct.query('COMMIT');
-    } catch (error) {
-      await this.direct.query('ROLLBACK').catch(() => {
-        this.owned = false;
-      });
-      throw error;
-    }
-  }
-
   async append(commandId, kind, data) {
     if (!this.owned) throw new Error('Trading engine ownership lost');
     // The advisory lock and journal write use this same direct session.

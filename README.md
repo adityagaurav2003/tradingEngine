@@ -1,6 +1,6 @@
 # GOOGLE Trading Engine
 
-A JavaScript trading demo for one stock symbol, **GOOGLE**, priced in **USD**. The browser page lets you sign in as two demo accounts, place buy and sell orders, view balances and market depth, request quotes, and cancel open orders. This is a portfolio project, not a real-money exchange.
+A JavaScript trading demo for one stock symbol, **GOOGLE**, priced in **USD**. Includes a browser interface for orders, balances, market depth, quotes, and cancellation. This is a portfolio project, not a real-money exchange.
 
 ## Technology
 
@@ -35,7 +35,7 @@ The single-writer queue serializes orders, cancellations, funding, and webhook c
 
 The application-level event journal records accepted commands in PostgreSQL before the API acknowledges them. It is separate from PostgreSQL's internal WAL. A projection worker updates the orders, trades, balances, and payment tables in sequence. Snapshots are taken every 100 events; normal recovery loads a snapshot and replays later events, or replays the full journal if there is no snapshot. One PostgreSQL advisory lock allows only one active matching engine.
 
-**Local Docker demo:** `compose.yaml` sets `DEMO_RESET_ON_START=true`. Every API start clears trading history, restores an empty order book, and gives each demo account **$50,000 and 10 GOOGLE shares**. It keeps the user records so the account IDs remain stable. This is why `docker compose restart api` returns the interview demo to its starting state.
+**Local Docker demo:** `compose.yaml` sets `DEMO_RESET_ON_START=true`. Every API start clears trading history, restores an empty order book, and gives each demo account **$50,000 and 10 GOOGLE shares**. User IDs remain stable.
 
 **Deployment:** The reset mode is disabled in production. Render and Neon use the journal and snapshots to recover committed state after a restart. Losing the engine's database lock makes readiness fail until recovery succeeds.
 
@@ -43,7 +43,7 @@ The application-level event journal records accepted commands in PostgreSQL befo
 
 Open `http://localhost:10000/` and enter the `SEED_PASSWORD` from your local `.env` file. The page connects `demo1@example.test` and `demo2@example.test`. “Buyer” and “Seller” are page labels; **either account can buy or sell** if it has enough available USD or shares.
 
-For a quick trade, place a seller ask for **3 shares at $100**, then place the buyer bid prepared by the page for **1 share at $105**. The trade executes at **$100**, because the seller's order was resting first. The remaining 2 shares stay open until filled or cancelled. The page shows balances, reserved funds and shares, depth, quotes, and the orders placed during that browser session. A page reload clears its local activity list and requires signing in again.
+For a quick trade, place a seller ask for **3 shares at $100**, then place the buyer bid prepared by the page for **1 share at $105**. The trade executes at **$100**, because the seller's order was resting first. The remaining 2 shares stay open until filled or cancelled. Reloading clears browser activity and requires signing in again.
 
 ## API
 
@@ -63,7 +63,7 @@ Private routes require `Authorization: Bearer <JWT>`. Use an `Idempotency-Key` h
 | `GET /health/live` | Process liveness |
 | `GET /health/ready` | Trading readiness; returns 503 until startup completes |
 
-Prices and payment amounts use at most two decimal places. The payment webhook verifies HMAC-SHA256 over `<x-timestamp>.<raw request body>`, requires a timestamp within five minutes, and records the payment ID to prevent duplicate credits. A cold start can delay a webhook response; a sender should retry with the same event ID. The browser demo does not expose the webhook secret.
+Prices and payment amounts use at most two decimal places. The payment webhook verifies HMAC-SHA256 over `<x-timestamp>.<raw request body>`, requires a timestamp within five minutes, and records the payment ID to prevent duplicate credits. A cold start can delay a webhook response; a sender should retry with the same event ID.
 
 ## Tests and deployment
 
