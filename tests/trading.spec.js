@@ -31,7 +31,7 @@ test('serves the browser demo and its script', async () => {
   expect(page.text).toContain('/app.js');
   const script = await request(app).get('/app.js');
   expect(script.status).toBe(200);
-  expect(script.text).toContain('/demo/session');
+  expect(script.text).toContain('/workspace/connect');
 });
 
 describe('in-memory book', () => {

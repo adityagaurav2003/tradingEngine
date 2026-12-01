@@ -16,11 +16,9 @@ function announce(message, error = false) {
 }
 
 async function api(path, options = {}) {
-  if (path !== '/demo/session') {
-    path = '/demo' + path;
-    if (!options.headers?.Authorization && accounts.buyer)
-      options.headers = { ...options.headers, ...headers(accounts.buyer) };
-  }
+  if (!path.startsWith('/workspace/')) path = '/workspace' + path;
+  if (!options.headers?.Authorization && accounts.buyer)
+    options.headers = { ...options.headers, ...headers(accounts.buyer) };
   const response = await fetch(path, options);
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
@@ -119,15 +117,12 @@ function renderOrders() {
 }
 
 async function refreshOrders() {
-  await Promise.all(
-    orders.map(async (entry) => {
-      const account = accounts[entry.account];
-      if (!account) return;
-      const data = await api(`/order/${entry.id}`, { headers: headers(account) });
-      entry.status = data.status;
-      entry.remaining = data.remaining;
-    })
-  );
+  const lists = await Promise.all(Object.entries(accounts).map(async ([name, account]) => {
+    if (!account) return [];
+    const saved = await api('/orders', { headers: headers(account) });
+    return saved.map((order) => ({ ...order, account: name, price: order.priceCents / 100 }));
+  }));
+  orders.splice(0, orders.length, ...lists.flat().sort((a, b) => a.acceptanceSequence - b.acceptanceSequence));
   renderOrders();
 }
 
@@ -155,22 +150,57 @@ $('connect-form').addEventListener('submit', async (event) => {
   button.disabled = true;
   try {
     const password = $('demo-password').value;
-    const session = await api('/demo/session', {
+    const username = $('username').value.trim();
+    const session = await api('/workspace/connect', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password }),
+      body: JSON.stringify({ username, password }),
     });
     [accounts.buyer, accounts.seller] = session.accounts;
     orders.length = 0;
     $('demo-password').value = '';
+    $('connected-user').textContent = `Connected as ${session.username}`;
     $('buyer-pill').textContent = 'Connected';
     $('seller-pill').textContent = 'Connected';
     $('buyer-pill').classList.remove('off');
     $('seller-pill').classList.remove('off');
     await refreshAll();
-    announce('Both demo accounts connected. Place a seller ask to begin.');
+    announce(session.created ? 'Account created. Both trading accounts are funded and ready.' : 'Welcome back. Your saved balances and orders are restored.');
   } catch (error) {
-    announce(`${error.message}. Use the demo password shown above.`, true);
+    announce(error.message, true);
+  } finally {
+    button.disabled = false;
+  }
+});
+
+$('password-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const button = event.submitter;
+  button.disabled = true;
+  try {
+    await api('/workspace/password', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        username: $('reset-username').value.trim(),
+        newPassword: $('new-password').value,
+      }),
+    });
+    event.target.reset();
+    accounts.buyer = null;
+    accounts.seller = null;
+    orders.length = 0;
+    renderOrders();
+    for (const name of ['buyer', 'seller']) {
+      $(`${name}-pill`).textContent = 'Disconnected';
+      $(`${name}-pill`).classList.add('off');
+      $(`${name}-balances`).replaceChildren();
+    }
+    $('connected-user').textContent = '';
+    showLevels('bids', []);
+    showLevels('asks', []);
+    announce('Password updated. Connect again using your new password.');
+  } catch (error) {
+    announce(error.message, true);
   } finally {
     button.disabled = false;
   }

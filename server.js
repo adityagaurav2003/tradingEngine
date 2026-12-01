@@ -8,11 +8,11 @@ const { rateLimit } = require('express-rate-limit');
 const { z } = require('zod');
 const { Database } = require('./src/db');
 const { Engine, money } = require('./src/engine');
-const { DEMO_PASSWORD, createSession, getSession } = require('./src/demo');
+const { Workspaces } = require('./src/workspaces');
 
 const app = express();
 const TICKER = 'GOOGLE';
-let engine, db;
+let engine, db, workspaces;
 app.use(helmet());
 app.use(express.static(path.join(__dirname, 'public')));
 app.use(
@@ -23,7 +23,7 @@ app.use(express.json({ limit: '16kb' }));
 
 const wrap = (fn) => (req, res, next) =>
   Promise.resolve()
-    .then(() => fn(req, res))
+    .then(() => fn(req, res, next))
     .catch(next);
 
 function validate(schema, data) {
@@ -37,7 +37,7 @@ function auth(req, res, next) {
     const token = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
     if (!token) throw 0;
     const claims = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
-    if (claims.demo !== req.demoId) throw 0;
+    if (claims.demo || claims.workspace !== req.workspaceId) throw 0;
     req.userId = claims.sub;
     next();
   } catch {
@@ -53,50 +53,87 @@ function id(req) {
 }
 
 function active(req) {
-  if (req?.demoEngine) return req.demoEngine;
+  if (req?.workspaceEngine) return req.workspaceEngine;
   if (!engine?.ready || !db?.owned)
     throw Object.assign(new Error('Trading unavailable'), { status: 503 });
   return engine;
 }
 
-app.post('/demo/session', wrap(async (req, res) => {
-  const input = validate(z.object({ password: z.string() }).strict(), req.body);
-  if (input.password !== DEMO_PASSWORD)
-    throw Object.assign(new Error('Invalid demo password'), { status: 401 });
-  if (!process.env.JWT_SECRET)
-    throw Object.assign(new Error('Trading unavailable'), { status: 503 });
-  const session = createSession();
+function command(req, work) {
+  // Workspace writes share the lock-owning connection with the primary engine.
+  return req.workspaceEngine ? engine.queue(work) : work();
+}
+
+const usernameSchema = z.string().trim().min(3).max(32).regex(/^[a-zA-Z0-9_-]+$/).transform((v) => v.toLowerCase());
+const passwordSchema = z.string().min(10).max(128);
+const loginLimiter = rateLimit({ windowMs: 15 * 60_000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false });
+
+app.post('/workspace/connect', loginLimiter, wrap(async (req, res) => {
+  active();
+  const input = validate(z.object({ username: usernameSchema, password: passwordSchema }).strict(), req.body);
+  const { row, created } = await workspaces.connect(input.username, input.password);
   res.set('Cache-Control', 'no-store').json({
-    accounts: session.users.map((userId) => ({
+    username: row.username,
+    created,
+    accounts: [row.buyer_id, row.seller_id].map((userId) => ({
       userId,
-      token: jwt.sign({ demo: session.id }, process.env.JWT_SECRET, {
+      token: jwt.sign({ workspace: row.id, version: row.auth_version }, process.env.JWT_SECRET, {
         subject: userId, expiresIn: '1h', algorithm: 'HS256',
       }),
     })),
   });
 }));
 
-// Reuse trading routes, selecting only the engine named by the signed demo JWT.
-app.use((req, res, next) => {
-  if (!req.path.startsWith('/demo/')) return next();
+// Deliberately simple recovery for simulated demo accounts: username + new password.
+app.post('/workspace/password', loginLimiter, wrap(async (req, res) => {
+  active();
+  const input = validate(z.object({
+    username: usernameSchema, newPassword: passwordSchema,
+  }).strict(), req.body);
+  const hash = await bcrypt.hash(input.newPassword, 12);
+  const updated = await db.pool.query(
+    'UPDATE workspaces SET password_hash=$2,auth_version=auth_version+1 WHERE username=$1',
+    [input.username, hash]
+  );
+  if (!updated.rowCount)
+    throw Object.assign(new Error('Username not found'), { status: 404 });
+  res.set('Cache-Control', 'no-store').json({ ok: true });
+}));
+
+// A signed token selects a saved workspace. Its accounts never cross other markets.
+app.use(wrap(async (req, res, next) => {
+  if (!req.path.startsWith('/workspace/')) return next();
+  let claims;
   try {
     const token = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
-    const claims = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
-    if (typeof claims.demo !== 'string') throw new Error('Invalid demo');
-    const session = getSession(claims.demo);
-    if (!session.users.includes(claims.sub)) throw new Error('Invalid demo account');
-    const route = req.path.slice(5);
-    if (!/^\/(order(?:\/[^/]+)?|balance\/[^/]+|depth|quote)$/.test(route))
-      return res.status(404).json({ error: 'Demo route not found' });
-    req.demoId = claims.demo;
-    req.demoEngine = session.engine;
-    req.url = req.url.slice(5);
-    res.set('Cache-Control', 'no-store');
-    next();
+    claims = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+    if (typeof claims.workspace !== 'string') throw new Error('Invalid token');
+    validate(z.uuid(), claims.workspace);
   } catch {
-    res.status(401).json({ error: 'Demo expired or invalid. Connect again to start fresh.' });
+    return res.status(401).json({ error: 'Please connect again. Your login is invalid or expired.' });
   }
-});
+  active();
+  const result = await db.pool.query(
+    'SELECT buyer_id,seller_id,auth_version FROM workspaces WHERE id=$1', [claims.workspace]
+  );
+  const row = result.rows[0];
+  if (!row || row.auth_version !== claims.version || ![row.buyer_id, row.seller_id].includes(claims.sub))
+    return res.status(401).json({ error: 'Please connect again. Your login is invalid or expired.' });
+  const route = req.path.slice('/workspace'.length);
+  if (!/^\/(orders|order(?:\/[^/]+)?|balance\/[^/]+|depth|quote)$/.test(route))
+    return res.status(404).json({ error: 'Workspace route not found' });
+  req.workspaceId = claims.workspace;
+  req.workspaceEngine = await workspaces.engine(claims.workspace);
+  let released = false;
+  const release = () => {
+    if (!released) { released = true; req.workspaceEngine.inUse--; }
+  };
+  res.once('finish', release);
+  res.once('close', release);
+  req.url = req.url.slice('/workspace'.length);
+  res.set('Cache-Control', 'no-store');
+  next();
+}));
 
 const credentials = z
   .object({ email: z.email().max(254), password: z.string().min(10).max(128) })
@@ -157,7 +194,8 @@ app.post(
   wrap(async (req, res) => {
     const data = validate(orderSchema, req.body);
     money(data.price);
-    res.json(await active(req).place(req.userId, data, 'order:' + req.userId + ':' + id(req)));
+    const key = 'order:' + req.userId + ':' + id(req);
+    res.json(await command(req, () => active(req).place(req.userId, data, key)));
   })
 );
 app.delete(
@@ -166,10 +204,15 @@ app.delete(
   wrap(async (req, res) => {
     validate(z.uuid(), req.params.orderId);
     res.json(
-      await active(req).cancel(req.userId, req.params.orderId, 'cancel:' + req.userId + ':' + id(req))
+      await command(req, () => active(req).cancel(req.userId, req.params.orderId, 'cancel:' + req.userId + ':' + id(req)))
     );
   })
 );
+app.get('/orders', auth, wrap(async (req, res) => {
+  res.json([...active(req).orders.values()]
+    .filter((order) => order.userId === req.userId)
+    .sort((a, b) => a.acceptanceSequence - b.acceptanceSequence));
+}));
 app.get(
   '/order/:orderId',
   auth,
@@ -283,6 +326,7 @@ async function start(env = process.env) {
     if (resetDemo) await db.resetDemo();
     engine = new Engine(db);
     await engine.recover();
+    workspaces = new Workspaces(db);
     if (resetDemo) {
       for (const email of ['demo1@example.test', 'demo2@example.test']) {
         const hash = await bcrypt.hash(env.SEED_PASSWORD, 12);
@@ -302,6 +346,7 @@ async function start(env = process.env) {
 }
 
 async function stop() {
+  if (workspaces) await workspaces.close();
   if (engine) {
     engine.ready = false;
     await engine.tail;

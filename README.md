@@ -35,15 +35,19 @@ The single-writer queue serializes orders, cancellations, funding, and webhook c
 
 The application-level event journal records accepted commands in PostgreSQL before the API acknowledges them. It is separate from PostgreSQL's internal WAL. A projection worker updates the orders, trades, balances, and payment tables in sequence. Snapshots are taken every 100 events; normal recovery loads a snapshot and replays later events, or replays the full journal if there is no snapshot. One PostgreSQL advisory lock allows only one active matching engine.
 
-**Local Docker demo:** `compose.yaml` sets `DEMO_RESET_ON_START=true`. Every API start clears trading history, restores an empty order book, and gives each demo account **$50,000 and 10 GOOGLE shares**. User IDs remain stable.
+**Local Docker demo:** `compose.yaml` sets `DEMO_RESET_ON_START=true`. Every API start clears the original email API trading history, restores its empty order book, and gives each seeded email account **$50,000 and 10 GOOGLE shares**. User IDs remain stable. Saved username workspaces and their trading history are unaffected by this local reset.
 
 **Deployment:** The reset mode is disabled in production. Render and Neon use the journal and snapshots to recover committed state after a restart. Losing the engine's database lock makes readiness fail until recovery succeeds.
 
 ## Browser demo
 
-Open the app locally or on Render and enter the public password shown on the page: `TryTrading123!`. Each connection creates two temporary accounts, each with $50,000 and 10 GOOGLE shares, and its own empty order book. “Buyer” and “Seller” are page labels; **either account can buy or sell** if it has enough available USD or shares.
+Open the app locally or on Render and enter a username and password. A new username creates a saved workspace containing a buyer and seller, each funded once with $50,000 and 10 GOOGLE shares. Existing usernames require the correct password and restore their previous balances, orders and market depth. Usernames are case insensitive and use 3?32 letters, numbers, underscores or hyphens. Passwords require 10?128 characters.
 
-For a quick trade, place a seller ask for **3 shares at $100**, then place the buyer bid prepared by the page for **1 share at $105**. The trade executes at **$100**, because the seller's order was resting first. The remaining 2 shares stay open until filled or cancelled. Reloading and connecting again starts a fresh independent demo. Demo data stays in server memory, expires after one hour, and disappears on a server restart. It never writes to the shared PostgreSQL database. JWTs protect demo requests and cannot be used on the persistent API. At most 100 demos are active at once, with 2,000 commands per demo.
+Each username has its own order book. Buyer and Seller are page labels; either account can buy or sell. For a quick trade, place a seller ask for 3 shares at $100, then the buyer bid prepared by the page for 1 share at $105. The fill executes at the resting price of $100. The remaining 2 shares stay open until filled or cancelled.
+
+Browser trading uses PostgreSQL: `workspaces` stores hashed credentials, account IDs, a password version, and a recovery snapshot; `workspace_events` durably stores balance changes, orders, and trades before acknowledgement. The existing matching engine restores a workspace from its snapshot and event journal on first use. Workspace events are separate from the original API's projection tables. Up to 100 markets are cached in memory; idle markets can be evicted and restored from PostgreSQL. They do not expire or lose their data. Reloading requires connecting again; saved balances and orders survive reloads and server restarts. Starting funds are never added again at login.
+
+The **Forgot password?** form requires only the username and a new password. It preserves trading data and invalidates existing JWTs. This is intentionally unverified recovery for simulated demo accounts: anyone who knows a username can reset its password. JWTs last one hour and authorize only the workspace/account they were issued for. Browser credentials do not use `SEED_PASSWORD`. The original email-based API remains separate.
 
 ## API
 
@@ -51,6 +55,12 @@ Private routes require `Authorization: Bearer <JWT>`. Use an `Idempotency-Key` h
 
 | Route | What it does |
 | --- | --- |
+| `POST /workspace/connect` | Create a new username or log in to a saved workspace; returns two JWTs |
+| `POST /workspace/password` | Reset a demo password using username and newPassword only; revoke old JWTs |
+| `/workspace/order`, `/workspace/order/:orderId` | Place, read or cancel orders using workspace JWTs |
+| `GET /workspace/orders` | List the token account's saved orders |
+| `GET /workspace/balance/:userId` | Read the token account's saved balance |
+| `GET /workspace/depth`, `POST /workspace/quote` | Read depth or quote within the authenticated workspace |
 | `POST /auth/register` | Register an account |
 | `POST /auth/login` | Return a JWT valid for one hour |
 | `POST /order` | Place a bid or ask with `side`, `price`, and integer `quantity` |
@@ -111,7 +121,7 @@ The project supports one symbol, one currency, and one active engine. It does no
 
 4. Verify the service settings: `NODE_ENV=production`, `DEMO_RESET_ON_START=false`, health path `/health/ready`, and auto-deploy **Off**. The Dockerfile starts the server using Render's `PORT`. No frontend build command or disk is required.
 
-5. After deployment, open `https://YOUR_SERVICE.onrender.com/health/ready`; expect `{"ready":true}`. Open the service root and connect using the public demo password displayed on the page. Browser demos do not require seeding; the seed command is only for testing the persistent API. Render restarts preserve data; the local Docker reset behavior does not apply.
+5. After deployment, open `https://YOUR_SERVICE.onrender.com/health/ready`; expect `{"ready":true}`. Open the service root and connect using a new or existing username and your chosen password. Browser demos do not require seeding; the seed command is only for testing the persistent API. Render restarts preserve data; the local Docker reset behavior does not apply.
 
 For later deploys, this engine's advisory lock can conflict with Render's overlapping old and new instances. Suspend the existing service to release ownership, then resume/deploy after CI passes. Expect downtime during this handover. Free instances sleep after inactivity and may take around a minute to wake; webhook senders should retry using the same event ID.
 
@@ -136,7 +146,7 @@ References: [Render Blueprint settings](https://render.com/docs/blueprint-spec),
    docker compose up -d --build
    ```
 
-4. Open **http://localhost:10000/**. Enter the public password `TryTrading123!` and click **Connect both accounts**. If the page is still starting, check `http://localhost:10000/health/ready`.
+4. Open **http://localhost:10000/**. Choose a username and a password of at least 10 characters, then click **Connect**. If the page is still starting, check `http://localhost:10000/health/ready`.
 
 Useful commands:
 
