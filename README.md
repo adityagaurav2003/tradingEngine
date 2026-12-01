@@ -41,7 +41,7 @@ The application-level event journal records accepted commands in PostgreSQL befo
 
 ## Browser demo
 
-Open the app locally or on Render and enter a username and password. A new username creates a saved workspace containing a buyer and seller, each funded once with $50,000 and 10 GOOGLE shares. Existing usernames require the correct password and restore their previous balances, orders and market depth. Usernames are case insensitive and use 3?32 letters, numbers, underscores or hyphens. Passwords require 10?128 characters.
+Open the app locally or on Render and enter a username and password. A new username creates a saved workspace containing a buyer and seller, each funded once with $50,000 and 10 GOOGLE shares. Existing usernames require the correct password and restore their previous balances, orders and market depth. Usernames are case insensitive and use 3 to 32 letters, numbers, underscores or hyphens. Passwords require 10 to 128 characters.
 
 Each username has its own order book. Buyer and Seller are page labels; either account can buy or sell. For a quick trade, place a seller ask for 3 shares at $100, then the buyer bid prepared by the page for 1 share at $105. The fill executes at the resting price of $100. The remaining 2 shares stay open until filled or cancelled.
 

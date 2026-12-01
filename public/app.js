@@ -11,7 +11,7 @@ function announce(message, error = false) {
   notice.hidden = false;
 
   const item = document.createElement('li');
-  item.textContent = `${new Date().toLocaleTimeString()} · ${message}`;
+  item.textContent = `${new Date().toLocaleTimeString()} - ${message}`;
   $('activity').prepend(item);
 }
 
@@ -99,9 +99,9 @@ function renderOrders() {
     row.className = 'order';
     const detail = document.createElement('div');
     const title = document.createElement('strong');
-    title.textContent = `${entry.account === 'buyer' ? 'Buyer' : 'Seller'} · ${entry.side === 'bid' ? 'Buy' : 'Sell'} ${entry.quantity} at ${usd(entry.price)}`;
+    title.textContent = `${entry.account === 'buyer' ? 'Buyer' : 'Seller'} - ${entry.side === 'bid' ? 'Buy' : 'Sell'} ${entry.quantity} at ${usd(entry.price)}`;
     const status = document.createElement('small');
-    status.textContent = `${entry.status} · ${entry.remaining} remaining · ${entry.id.slice(0, 8)}…`;
+    status.textContent = `${entry.status} - ${entry.remaining} remaining - ${entry.id.slice(0, 8)}...`;
     detail.append(title, status);
     row.append(detail);
     if (entry.remaining > 0 && entry.status !== 'CANCELLED') {
@@ -253,7 +253,7 @@ $('quote-form').addEventListener('submit', async (event) => {
       body: JSON.stringify({ side, quantity }),
     });
     $('quote-result').textContent = quote.filledQuantity
-      ? `${quote.filledQuantity} of ${quantity} shares · estimated ${usd(quote.quote)} · average ${usd(quote.weightedAveragePrice)}${quote.insufficientLiquidity ? ' · insufficient liquidity' : ''}`
+      ? `${quote.filledQuantity} of ${quantity} shares - estimated ${usd(quote.quote)} - average ${usd(quote.weightedAveragePrice)}${quote.insufficientLiquidity ? ' - insufficient liquidity' : ''}`
       : 'No available liquidity for this quote.';
   } catch (error) {
     announce(error.message, true);

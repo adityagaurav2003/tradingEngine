@@ -3,7 +3,7 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>GOOGLE Trade · Demo Console</title>
+    <title>GOOGLE Trade - Demo Console</title>
     <style>
       :root { font-family: Inter, ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif; color: #e8eef3; background: #0d151b; }
       * { box-sizing: border-box; }
@@ -68,18 +68,18 @@
     <script src="/app.js" defer></script>
   </head>
   <body>
-    <header><div class="header"><div><p class="eyebrow">GOOGLE / USD</p><h1>GOOGLE Trade</h1></div><div class="status"><span id="status-dot" class="dot"></span><span id="status-text">Checking engine…</span></div></div></header>
+    <header><div class="header"><div><p class="eyebrow">GOOGLE / USD</p><h1>GOOGLE Trade</h1></div><div class="status"><span id="status-dot" class="dot"></span><span id="status-text">Checking engine...</span></div></div></header>
     <main>
       <p class="intro">Buy and sell GOOGLE shares in USD.</p>
       <section class="card" aria-labelledby="connect-title">
-        <h2 id="connect-title">1 ? Connect your trading accounts</h2>
+        <h2 id="connect-title">1. Connect your trading accounts</h2>
         <p>Enter a username and password. A new username creates an account; an existing username opens your saved trading data.</p>
         <form id="connect-form" class="row">
           <label>Username<input id="username" autocomplete="username" required minlength="3" maxlength="32" pattern="[a-zA-Z0-9_-]+" placeholder="Your username" /></label>
           <label>Password<input id="demo-password" type="password" autocomplete="current-password" required minlength="10" maxlength="128" placeholder="At least 10 characters" /></label>
           <button type="submit">Connect</button>
         </form>
-        <p class="mini">Usernames use 3?32 letters, numbers, underscores or hyphens and are case insensitive. New accounts receive a buyer and seller, each with $50,000 and 10 GOOGLE shares. Your market stays separate from other usernames.</p>
+        <p class="mini">Usernames use 3 to 32 letters, numbers, underscores or hyphens and are case insensitive. New accounts receive a buyer and seller, each with $50,000 and 10 GOOGLE shares. Your market stays separate from other usernames.</p>
         <p id="connected-user" role="status"></p>
         <details><summary>Forgot password?</summary>
           <form id="password-form" class="row">
@@ -97,8 +97,8 @@
       </section>
       <div class="grid" style="margin-top:16px">
         <div class="stack">
-          <section class="card"><h2>2 · Place an order</h2><p class="mini">Orders match at the resting price.</p><form id="order-form"><div class="field-grid"><label>Account<select id="order-account"><option value="seller">Seller</option><option value="buyer">Buyer</option></select></label><label>Side<select id="order-side"><option value="ask">Sell / ask</option><option value="bid">Buy / bid</option></select></label></div><div class="field-grid"><label>Limit price (USD)<input id="order-price" type="number" min="0.01" step="0.01" value="100" required /></label><label>Shares<input id="order-quantity" type="number" min="1" step="1" value="3" required /></label></div><button type="submit">Place order</button></form></section>
-          <section class="card"><h2>3 · Quote and market depth</h2><form id="quote-form" class="row"><label>Action<select id="quote-side"><option value="bid">Buy</option><option value="ask">Sell</option></select></label><label>Shares<input id="quote-quantity" type="number" min="1" step="1" value="1" required /></label><button type="submit" class="secondary">Get quote</button></form><p id="quote-result" class="mini">A quote estimates the cost without placing an order.</p><div class="book"><div class="bid"><h3>Bids</h3><div id="bids" class="empty">No bids</div></div><div class="ask"><h3>Asks</h3><div id="asks" class="empty">No asks</div></div></div><button id="refresh" class="secondary" type="button" style="margin-top:14px">Refresh data</button></section>
+          <section class="card"><h2>2. Place an order</h2><p class="mini">Orders match at the resting price.</p><form id="order-form"><div class="field-grid"><label>Account<select id="order-account"><option value="seller">Seller</option><option value="buyer">Buyer</option></select></label><label>Side<select id="order-side"><option value="ask">Sell / ask</option><option value="bid">Buy / bid</option></select></label></div><div class="field-grid"><label>Limit price (USD)<input id="order-price" type="number" min="0.01" step="0.01" value="100" required /></label><label>Shares<input id="order-quantity" type="number" min="1" step="1" value="3" required /></label></div><button type="submit">Place order</button></form></section>
+          <section class="card"><h2>3. Quote and market depth</h2><form id="quote-form" class="row"><label>Action<select id="quote-side"><option value="bid">Buy</option><option value="ask">Sell</option></select></label><label>Shares<input id="quote-quantity" type="number" min="1" step="1" value="1" required /></label><button type="submit" class="secondary">Get quote</button></form><p id="quote-result" class="mini">A quote estimates the cost without placing an order.</p><div class="book"><div class="bid"><h3>Bids</h3><div id="bids" class="empty">No bids</div></div><div class="ask"><h3>Asks</h3><div id="asks" class="empty">No asks</div></div></div><button id="refresh" class="secondary" type="button" style="margin-top:14px">Refresh data</button></section>
         </div>
         <div class="stack">
           <section class="card"><h2>Saved orders</h2><p class="mini">Cancel any unfilled quantity.</p><div id="orders" class="empty">No orders placed yet.</div></section>
