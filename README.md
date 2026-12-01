@@ -41,9 +41,9 @@ The application-level event journal records accepted commands in PostgreSQL befo
 
 ## Browser demo
 
-Open `http://localhost:10000/` and enter the `SEED_PASSWORD` from your local `.env` file. The page connects `demo1@example.test` and `demo2@example.test`. “Buyer” and “Seller” are page labels; **either account can buy or sell** if it has enough available USD or shares.
+Open the app locally or on Render and enter the public password shown on the page: `TryTrading123!`. Each connection creates two temporary accounts, each with $50,000 and 10 GOOGLE shares, and its own empty order book. “Buyer” and “Seller” are page labels; **either account can buy or sell** if it has enough available USD or shares.
 
-For a quick trade, place a seller ask for **3 shares at $100**, then place the buyer bid prepared by the page for **1 share at $105**. The trade executes at **$100**, because the seller's order was resting first. The remaining 2 shares stay open until filled or cancelled. Reloading clears browser activity and requires signing in again.
+For a quick trade, place a seller ask for **3 shares at $100**, then place the buyer bid prepared by the page for **1 share at $105**. The trade executes at **$100**, because the seller's order was resting first. The remaining 2 shares stay open until filled or cancelled. Reloading and connecting again starts a fresh independent demo. Demo data stays in server memory, expires after one hour, and disappears on a server restart. It never writes to the shared PostgreSQL database. JWTs protect demo requests and cannot be used on the persistent API. At most 100 demos are active at once, with 2,000 commands per demo.
 
 ## API
 
@@ -82,6 +82,41 @@ GitHub Actions runs `npm ci`, migrations, Jest/Supertest tests, and a Docker bui
 
 The project supports one symbol, one currency, and one active engine. It does not include withdrawals, an external payment provider, or real-money safeguards.
 
+## Deploy to Render and Neon
+
+1. Create a **Free** Neon project in a region close to your Render service. In **Connect**, copy the pooled connection string into `DATABASE_URL` and the direct connection string into `DIRECT_DATABASE_URL`. Use both URLs from the same database and branch, with `sslmode=require`. The direct hostname must not contain `-pooler` because the engine uses a session advisory lock.
+
+2. **Optional: persistent API test accounts.** The public browser demo does not need this step. To prepare funded accounts for testing the persistent API before starting Render, Create a private `.env.deploy.local` in this project with the following values, replacing the placeholders. This file is excluded from Git and Docker builds.
+
+   ```dotenv
+   DATABASE_URL=YOUR_NEON_POOLED_URL
+   DIRECT_DATABASE_URL=YOUR_NEON_DIRECT_URL
+   JWT_SECRET=YOUR_LONG_RANDOM_SECRET
+   WEBHOOK_SECRET=YOUR_DIFFERENT_LONG_RANDOM_SECRET
+   SEED_PASSWORD=YOUR_DEMO_PASSWORD_AT_LEAST_10_CHARACTERS
+   NODE_ENV=development
+   DEMO_RESET_ON_START=false
+   ```
+
+   Run from PowerShell using Node.js 22 and installed dependencies:
+
+   ```powershell
+   npm ci
+   node --env-file=.env.deploy.local tools.js seed
+   ```
+
+   The command creates tables and persistent API test accounts, credits their initial funds once, then exits. These accounts are separate from visitor demos. `NODE_ENV=development` here permits this explicit one-time seed only; Render must use `production`. Do not run the seed while another engine uses that Neon database. Keep your local Docker `.env` pointing to its existing local database.
+
+3. Push the current code to GitHub and wait for CI to pass. In Render, choose **New > Blueprint**, connect your GitHub repository, select `main`, and use its `render.yaml`. It defines one free Docker web service. Supply the two Neon URLs when prompted. Render generates `JWT_SECRET` and `WEBHOOK_SECRET`; no Render PostgreSQL service is needed.
+
+4. Verify the service settings: `NODE_ENV=production`, `DEMO_RESET_ON_START=false`, health path `/health/ready`, and auto-deploy **Off**. The Dockerfile starts the server using Render's `PORT`. No frontend build command or disk is required.
+
+5. After deployment, open `https://YOUR_SERVICE.onrender.com/health/ready`; expect `{"ready":true}`. Open the service root and connect using the public demo password displayed on the page. Browser demos do not require seeding; the seed command is only for testing the persistent API. Render restarts preserve data; the local Docker reset behavior does not apply.
+
+For later deploys, this engine's advisory lock can conflict with Render's overlapping old and new instances. Suspend the existing service to release ownership, then resume/deploy after CI passes. Expect downtime during this handover. Free instances sleep after inactivity and may take around a minute to wake; webhook senders should retry using the same event ID.
+
+References: [Render Blueprint settings](https://render.com/docs/blueprint-spec), [Render free service limits](https://render.com/docs/free), and [Neon connection pooling](https://neon.com/docs/connect/connection-pooling).
+
 ## Run locally
 
 1. Install and start **Docker Desktop**.
@@ -101,7 +136,7 @@ The project supports one symbol, one currency, and one active engine. It does no
    docker compose up -d --build
    ```
 
-4. Open **http://localhost:10000/**. Enter your `SEED_PASSWORD` and click **Connect both accounts**. If the page is still starting, check `http://localhost:10000/health/ready`.
+4. Open **http://localhost:10000/**. Enter the public password `TryTrading123!` and click **Connect both accounts**. If the page is still starting, check `http://localhost:10000/health/ready`.
 
 Useful commands:
 

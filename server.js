@@ -8,6 +8,7 @@ const { rateLimit } = require('express-rate-limit');
 const { z } = require('zod');
 const { Database } = require('./src/db');
 const { Engine, money } = require('./src/engine');
+const { DEMO_PASSWORD, createSession, getSession } = require('./src/demo');
 
 const app = express();
 const TICKER = 'GOOGLE';
@@ -35,7 +36,9 @@ function auth(req, res, next) {
   try {
     const token = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
     if (!token) throw 0;
-    req.userId = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] }).sub;
+    const claims = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+    if (claims.demo !== req.demoId) throw 0;
+    req.userId = claims.sub;
     next();
   } catch {
     res.status(401).json({ error: 'Unauthorized' });
@@ -49,11 +52,51 @@ function id(req) {
   return value || crypto.randomUUID();
 }
 
-function active() {
+function active(req) {
+  if (req?.demoEngine) return req.demoEngine;
   if (!engine?.ready || !db?.owned)
     throw Object.assign(new Error('Trading unavailable'), { status: 503 });
   return engine;
 }
+
+app.post('/demo/session', wrap(async (req, res) => {
+  const input = validate(z.object({ password: z.string() }).strict(), req.body);
+  if (input.password !== DEMO_PASSWORD)
+    throw Object.assign(new Error('Invalid demo password'), { status: 401 });
+  if (!process.env.JWT_SECRET)
+    throw Object.assign(new Error('Trading unavailable'), { status: 503 });
+  const session = createSession();
+  res.set('Cache-Control', 'no-store').json({
+    accounts: session.users.map((userId) => ({
+      userId,
+      token: jwt.sign({ demo: session.id }, process.env.JWT_SECRET, {
+        subject: userId, expiresIn: '1h', algorithm: 'HS256',
+      }),
+    })),
+  });
+}));
+
+// Reuse trading routes, selecting only the engine named by the signed demo JWT.
+app.use((req, res, next) => {
+  if (!req.path.startsWith('/demo/')) return next();
+  try {
+    const token = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
+    const claims = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+    if (typeof claims.demo !== 'string') throw new Error('Invalid demo');
+    const session = getSession(claims.demo);
+    if (!session.users.includes(claims.sub)) throw new Error('Invalid demo account');
+    const route = req.path.slice(5);
+    if (!/^\/(order(?:\/[^/]+)?|balance\/[^/]+|depth|quote)$/.test(route))
+      return res.status(404).json({ error: 'Demo route not found' });
+    req.demoId = claims.demo;
+    req.demoEngine = session.engine;
+    req.url = req.url.slice(5);
+    res.set('Cache-Control', 'no-store');
+    next();
+  } catch {
+    res.status(401).json({ error: 'Demo expired or invalid. Connect again to start fresh.' });
+  }
+});
 
 const credentials = z
   .object({ email: z.email().max(254), password: z.string().min(10).max(128) })
@@ -114,7 +157,7 @@ app.post(
   wrap(async (req, res) => {
     const data = validate(orderSchema, req.body);
     money(data.price);
-    res.json(await active().place(req.userId, data, 'order:' + req.userId + ':' + id(req)));
+    res.json(await active(req).place(req.userId, data, 'order:' + req.userId + ':' + id(req)));
   })
 );
 app.delete(
@@ -123,7 +166,7 @@ app.delete(
   wrap(async (req, res) => {
     validate(z.uuid(), req.params.orderId);
     res.json(
-      await active().cancel(req.userId, req.params.orderId, 'cancel:' + req.userId + ':' + id(req))
+      await active(req).cancel(req.userId, req.params.orderId, 'cancel:' + req.userId + ':' + id(req))
     );
   })
 );
@@ -131,7 +174,7 @@ app.get(
   '/order/:orderId',
   auth,
   wrap(async (req, res) => {
-    const o = active().orders.get(req.params.orderId);
+    const o = active(req).orders.get(req.params.orderId);
     if (!o) throw Object.assign(new Error('Order not found'), { status: 404 });
     if (o.userId !== req.userId) throw Object.assign(new Error('Forbidden'), { status: 403 });
     res.json(o);
@@ -143,7 +186,7 @@ app.get(
   wrap(async (req, res) => {
     if (req.params.userId !== req.userId)
       throw Object.assign(new Error('Forbidden'), { status: 403 });
-    const b = active().balance(req.userId);
+    const b = active(req).balance(req.userId);
     res.json({
       balances: { USD: b.usdAvailable / 100, GOOGLE: b.sharesAvailable },
       available: { USD: b.usdAvailable / 100, GOOGLE: b.sharesAvailable },
@@ -155,7 +198,7 @@ app.get(
 
 app.get(
   '/depth',
-  wrap(async (req, res) => res.json(active().book.depth()))
+  wrap(async (req, res) => res.json(active(req).book.depth()))
 );
 app.post(
   '/quote',
@@ -169,7 +212,7 @@ app.post(
         .strict(),
       req.body
     );
-    const value = active().book.quote(q.side, q.quantity);
+    const value = active(req).book.quote(q.side, q.quantity);
     res.json({ ...value, quote: Number(value.estimatedValueCents) / 100 });
   })
 );
@@ -213,7 +256,7 @@ app.post(
     const cents = money(p.data.amount);
     const user = await db.pool.query('SELECT 1 FROM users WHERE id=$1', [p.data.userId]);
     if (!user.rowCount) throw Object.assign(new Error('User not found'), { status: 404 });
-    await active().payment(p.id, p.data.userId, cents);
+    await active(req).payment(p.id, p.data.userId, cents);
     res.json({ ok: true });
   })
 );

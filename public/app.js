@@ -16,16 +16,15 @@ function announce(message, error = false) {
 }
 
 async function api(path, options = {}) {
+  if (path !== '/demo/session') {
+    path = '/demo' + path;
+    if (!options.headers?.Authorization && accounts.buyer)
+      options.headers = { ...options.headers, ...headers(accounts.buyer) };
+  }
   const response = await fetch(path, options);
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
   return data;
-}
-
-function tokenUserId(token) {
-  const part = token.split('.')[1];
-  const padded = part.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(part.length / 4) * 4, '=');
-  return JSON.parse(atob(padded)).sub;
 }
 
 function headers(account) {
@@ -156,17 +155,13 @@ $('connect-form').addEventListener('submit', async (event) => {
   button.disabled = true;
   try {
     const password = $('demo-password').value;
-    const [buyer, seller] = await Promise.all(
-      ['demo1@example.test', 'demo2@example.test'].map((email) =>
-        api('/auth/login', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email, password }),
-        })
-      )
-    );
-    accounts.buyer = { token: buyer.token, userId: tokenUserId(buyer.token) };
-    accounts.seller = { token: seller.token, userId: tokenUserId(seller.token) };
+    const session = await api('/demo/session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password }),
+    });
+    [accounts.buyer, accounts.seller] = session.accounts;
+    orders.length = 0;
     $('demo-password').value = '';
     $('buyer-pill').textContent = 'Connected';
     $('seller-pill').textContent = 'Connected';
@@ -175,7 +170,7 @@ $('connect-form').addEventListener('submit', async (event) => {
     await refreshAll();
     announce('Both demo accounts connected. Place a seller ask to begin.');
   } catch (error) {
-    announce(`${error.message}. Check that the accounts were seeded and the password matches.`, true);
+    announce(`${error.message}. Use the demo password shown above.`, true);
   } finally {
     button.disabled = false;
   }
@@ -242,7 +237,7 @@ async function checkReady() {
     const response = await fetch('/health/ready');
     $('status-dot').classList.toggle('ready', response.ok);
     $('status-text').textContent = response.ok ? 'Engine ready' : 'Engine starting';
-    if (response.ok) await refreshDepth();
+    if (response.ok && accounts.buyer) await refreshDepth();
   } catch {
     $('status-text').textContent = 'Engine unavailable';
   }

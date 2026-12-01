@@ -73,9 +73,9 @@
       <p class="intro">Buy and sell GOOGLE shares in USD.</p>
       <section class="card" aria-labelledby="connect-title">
         <h2 id="connect-title">1 · Connect demo accounts</h2>
-        <p>Enter the <code>SEED_PASSWORD</code> from your local <code>.env</code> file. Docker Compose prepares both funded accounts whenever the API starts.</p>
-        <form id="connect-form" class="row"><label>Demo password<input id="demo-password" type="password" autocomplete="off" required minlength="10" placeholder="Your SEED_PASSWORD" /></label><button type="submit">Connect both accounts</button></form>
-        <p class="mini">Demo accounts: demo1@example.test (buyer) and demo2@example.test (seller).</p>
+        <p>Use this public demo password: <code>TryTrading123!</code>. Enter it below to connect your own temporary buyer and seller.</p>
+        <form id="connect-form" class="row"><label>Demo password<input id="demo-password" type="password" autocomplete="off" required minlength="10" placeholder="TryTrading123!" /></label><button type="submit">Connect both accounts</button></form>
+        <p class="mini">Each account starts with $50,000 and 10 GOOGLE shares. Your orders and balances are separate from other visitors.</p>
       </section>
       <div id="notice" class="notice" role="status" hidden></div>
       <section class="grid" style="margin-top:16px" aria-label="Accounts">
@@ -93,6 +93,6 @@
         </div>
       </div>
     </main>
-    <footer>Reloading clears session activity. Restarting the local API resets demo balances and trading history.</footer>
+    <footer>Reload and connect again to start with fresh balances and an empty order book. Demos expire after one hour and reset when the server restarts.</footer>
   </body>
 </html>
