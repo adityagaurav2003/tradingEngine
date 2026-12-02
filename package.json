@@ -6,7 +6,6 @@
     "start": "node server.js",
     "test": "jest --runInBand",
     "migrate": "node tools.js migrate",
-    "seed": "node tools.js seed",
     "benchmark": "node tools.js benchmark"
   },
   "keywords": [],

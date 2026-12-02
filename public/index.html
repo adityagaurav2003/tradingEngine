@@ -101,6 +101,17 @@
           <section class="card"><h2>3. Quote and market depth</h2><form id="quote-form" class="row"><label>Action<select id="quote-side"><option value="bid">Buy</option><option value="ask">Sell</option></select></label><label>Shares<input id="quote-quantity" type="number" min="1" step="1" value="1" required /></label><button type="submit" class="secondary">Get quote</button></form><p id="quote-result" class="mini">A quote estimates the cost without placing an order.</p><div class="book"><div class="bid"><h3>Bids</h3><div id="bids" class="empty">No bids</div></div><div class="ask"><h3>Asks</h3><div id="asks" class="empty">No asks</div></div></div><button id="refresh" class="secondary" type="button" style="margin-top:14px">Refresh data</button></section>
         </div>
         <div class="stack">
+          <section class="card"><h2>Simulated deposit</h2>
+            <p class="mini">Add demo USD to either account. No real payment is charged.</p>
+            <form id="deposit-form">
+              <div class="field-grid">
+                <label>Account<select id="deposit-account"><option value="buyer">Buyer</option><option value="seller">Seller</option></select></label>
+                <label>Amount (USD)<input id="deposit-amount" type="number" min="0.01" max="100000" step="0.01" value="1000" required /></label>
+              </div>
+              <button type="submit">Add demo USD</button>
+            </form>
+            <p id="deposit-result" class="mini" role="status">Connect your accounts to make a deposit.</p>
+          </section>
           <section class="card"><h2>Saved orders</h2><p class="mini">Cancel any unfilled quantity.</p><div id="orders" class="empty">No orders placed yet.</div></section>
           <section class="card"><h2>Activity</h2><ol id="activity" class="activity"><li>No activity yet.</li></ol></section>
         </div>

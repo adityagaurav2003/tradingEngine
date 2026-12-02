@@ -7,12 +7,13 @@ const helmet = require('helmet');
 const { rateLimit } = require('express-rate-limit');
 const { z } = require('zod');
 const { Database } = require('./src/db');
-const { Engine, money } = require('./src/engine');
+const { money } = require('./src/engine');
 const { Workspaces } = require('./src/workspaces');
+const { CommandQueue } = require('./src/queue');
 
 const app = express();
 const TICKER = 'GOOGLE';
-let engine, db, workspaces;
+let writer, db, workspaces;
 app.use(helmet());
 app.use(express.static(path.join(__dirname, 'public')));
 app.use(
@@ -37,7 +38,7 @@ function auth(req, res, next) {
     const token = req.headers.authorization?.match(/^Bearer (.+)$/)?.[1];
     if (!token) throw 0;
     const claims = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
-    if (claims.demo || claims.workspace !== req.workspaceId) throw 0;
+    if (!req.workspaceEngine || claims.workspace !== req.workspaceId) throw 0;
     req.userId = claims.sub;
     next();
   } catch {
@@ -53,15 +54,13 @@ function id(req) {
 }
 
 function active(req) {
-  if (req?.workspaceEngine) return req.workspaceEngine;
-  if (!engine?.ready || !db?.owned)
+  if (!writer?.ready || !db?.owned)
     throw Object.assign(new Error('Trading unavailable'), { status: 503 });
-  return engine;
+  return req?.workspaceEngine || writer;
 }
 
-function command(req, work) {
-  // Workspace writes share the lock-owning connection with the primary engine.
-  return req.workspaceEngine ? engine.queue(work) : work();
+function command(_req, work) {
+  return active().queue(work);
 }
 
 const usernameSchema = z.string().trim().min(3).max(32).regex(/^[a-zA-Z0-9_-]+$/).transform((v) => v.toLowerCase());
@@ -120,7 +119,7 @@ app.use(wrap(async (req, res, next) => {
   if (!row || row.auth_version !== claims.version || ![row.buyer_id, row.seller_id].includes(claims.sub))
     return res.status(401).json({ error: 'Please connect again. Your login is invalid or expired.' });
   const route = req.path.slice('/workspace'.length);
-  if (!/^\/(orders|order(?:\/[^/]+)?|balance\/[^/]+|depth|quote)$/.test(route))
+  if (!/^\/(orders|order(?:\/[^/]+)?|balance\/[^/]+|depth|quote|deposit)$/.test(route))
     return res.status(404).json({ error: 'Workspace route not found' });
   req.workspaceId = claims.workspace;
   req.workspaceEngine = await workspaces.engine(claims.workspace);
@@ -130,55 +129,13 @@ app.use(wrap(async (req, res, next) => {
   };
   res.once('finish', release);
   res.once('close', release);
-  req.url = req.url.slice('/workspace'.length);
   res.set('Cache-Control', 'no-store');
   next();
 }));
 
-const credentials = z
-  .object({ email: z.email().max(254), password: z.string().min(10).max(128) })
-  .strict();
 app.get('/health/live', (_, res) => res.json({ status: 'live' }));
 app.get('/health/ready', (_, res) =>
-  res.status(engine?.ready && db?.owned ? 200 : 503).json({ ready: !!(engine?.ready && db?.owned) })
-);
-app.post(
-  '/auth/register',
-  wrap(async (req, res) => {
-    const c = validate(credentials, req.body);
-    const userId = crypto.randomUUID();
-    const hash = await bcrypt.hash(c.password, 12);
-    try {
-      await db.pool.query('INSERT INTO users(id,email,password_hash) VALUES($1,$2,$3)', [
-        userId,
-        c.email.toLowerCase(),
-        hash,
-      ]);
-    } catch (e) {
-      if (e.code === '23505')
-        throw Object.assign(new Error('Email already registered'), { status: 409 });
-      throw e;
-    }
-    res.status(201).json({ userId });
-  })
-);
-app.post(
-  '/auth/login',
-  wrap(async (req, res) => {
-    const c = validate(credentials, req.body);
-    const rows = await db.pool.query('SELECT id,password_hash FROM users WHERE email=$1', [
-      c.email.toLowerCase(),
-    ]);
-    if (!rows.rowCount || !(await bcrypt.compare(c.password, rows.rows[0].password_hash)))
-      throw Object.assign(new Error('Invalid credentials'), { status: 401 });
-    res.json({
-      token: jwt.sign({}, process.env.JWT_SECRET, {
-        subject: rows.rows[0].id,
-        expiresIn: '1h',
-        algorithm: 'HS256',
-      }),
-    });
-  })
+  res.status(writer?.ready && db?.owned ? 200 : 503).json({ ready: !!(writer?.ready && db?.owned) })
 );
 
 const orderSchema = z
@@ -189,7 +146,7 @@ const orderSchema = z
   })
   .strict();
 app.post(
-  '/order',
+  '/workspace/order',
   auth,
   wrap(async (req, res) => {
     const data = validate(orderSchema, req.body);
@@ -199,7 +156,7 @@ app.post(
   })
 );
 app.delete(
-  '/order/:orderId',
+  '/workspace/order/:orderId',
   auth,
   wrap(async (req, res) => {
     validate(z.uuid(), req.params.orderId);
@@ -208,13 +165,13 @@ app.delete(
     );
   })
 );
-app.get('/orders', auth, wrap(async (req, res) => {
+app.get('/workspace/orders', auth, wrap(async (req, res) => {
   res.json([...active(req).orders.values()]
     .filter((order) => order.userId === req.userId)
     .sort((a, b) => a.acceptanceSequence - b.acceptanceSequence));
 }));
 app.get(
-  '/order/:orderId',
+  '/workspace/order/:orderId',
   auth,
   wrap(async (req, res) => {
     const o = active(req).orders.get(req.params.orderId);
@@ -224,7 +181,7 @@ app.get(
   })
 );
 app.get(
-  '/balance/:userId',
+  '/workspace/balance/:userId',
   auth,
   wrap(async (req, res) => {
     if (req.params.userId !== req.userId)
@@ -240,11 +197,11 @@ app.get(
 );
 
 app.get(
-  '/depth',
+  '/workspace/depth',
   wrap(async (req, res) => res.json(active(req).book.depth()))
 );
 app.post(
-  '/quote',
+  '/workspace/quote',
   wrap(async (req, res) => {
     const q = validate(
       z
@@ -260,9 +217,7 @@ app.post(
   })
 );
 
-app.post(
-  '/webhook/payment',
-  wrap(async (req, res) => {
+function paymentPayload(req) {
     const ts = req.headers['x-timestamp'],
       sig = req.headers['x-signature'];
     const time = Number(ts);
@@ -286,23 +241,50 @@ app.post(
     } catch {
       throw Object.assign(new Error('Invalid JSON'), { status: 400 });
     }
-    const p = validate(
-      z
-        .object({
-          id: z.string().min(1).max(128),
-          type: z.literal('payment.succeeded'),
-          data: z.object({ userId: z.uuid(), amount: z.number().positive() }).strict(),
-        })
-        .strict(),
-      payload
-    );
-    const cents = money(p.data.amount);
-    const user = await db.pool.query('SELECT 1 FROM users WHERE id=$1', [p.data.userId]);
-    if (!user.rowCount) throw Object.assign(new Error('User not found'), { status: 404 });
-    await active(req).payment(p.id, p.data.userId, cents);
-    res.json({ ok: true });
-  })
-);
+    return payload;
+}
+
+app.post('/workspace/deposit', auth, wrap(async (req, res) => {
+  if (!req.workspaceId) throw Object.assign(new Error('Workspace account required'), { status: 403 });
+  const input = validate(z.object({ amount: z.number().positive().max(100000) }).strict(), req.body);
+  money(input.amount);
+  const paymentId = 'deposit:' + crypto.createHash('sha256')
+    .update(req.workspaceId + ':' + req.userId + ':' + id(req)).digest('hex');
+  const raw = JSON.stringify({
+    id: paymentId, type: 'payment.succeeded',
+    data: { workspaceId: req.workspaceId, userId: req.userId, amount: input.amount },
+  });
+  const timestamp = String(Date.now());
+  const signature = crypto.createHmac('sha256', process.env.WEBHOOK_SECRET)
+    .update(timestamp + '.' + raw).digest('hex');
+  // Deliver an actual HTTP webhook locally. Never derive its destination from a client header.
+  const delivery = await fetch(`http://127.0.0.1:${req.socket.localPort}/webhook/payment/workspace`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-timestamp': timestamp, 'x-signature': signature },
+    body: raw, signal: AbortSignal.timeout(10000),
+  });
+  const receipt = await delivery.json();
+  if (!delivery.ok)
+    throw Object.assign(new Error(receipt.error || 'Deposit delivery failed. Retry the deposit.'), { status: delivery.status });
+  res.json({ ...receipt, paymentId });
+}));
+
+app.post('/webhook/payment/workspace', wrap(async (req, res) => {
+  active();
+  const p = validate(z.object({
+    id: z.string().min(1).max(128), type: z.literal('payment.succeeded'),
+    data: z.object({ workspaceId: z.uuid(), userId: z.uuid(), amount: z.number().positive().max(100000) }).strict(),
+  }).strict(), paymentPayload(req));
+  const cents = money(p.data.amount);
+  const found = await db.pool.query('SELECT buyer_id,seller_id FROM workspaces WHERE id=$1', [p.data.workspaceId]);
+  if (!found.rows[0] || ![found.rows[0].buyer_id, found.rows[0].seller_id].includes(p.data.userId))
+    throw Object.assign(new Error('Workspace account not found'), { status: 404 });
+  const market = await workspaces.engine(p.data.workspaceId);
+  try {
+    const receipt = await writer.queue(() => market.payment(p.id, p.data.userId, cents));
+    res.json(receipt);
+  } finally { market.inUse--; }
+}));
 
 app.use((err, req, res, next) => {
   if (err instanceof SyntaxError && 'body' in err)
@@ -315,30 +297,13 @@ app.use((err, req, res, next) => {
 async function start(env = process.env) {
   for (const key of ['DATABASE_URL', 'DIRECT_DATABASE_URL', 'JWT_SECRET', 'WEBHOOK_SECRET'])
     if (!env[key]) throw new Error(`Missing ${key}`);
-  const resetDemo = env.DEMO_RESET_ON_START === 'true';
-  if (resetDemo && env.NODE_ENV === 'production')
-    throw new Error('Demo reset is disabled in production');
-  if (resetDemo && (!env.SEED_PASSWORD || env.SEED_PASSWORD.length < 10))
-    throw new Error('Demo reset requires SEED_PASSWORD (10+ characters)');
   db = new Database(env);
   try {
     await db.start();
-    if (resetDemo) await db.resetDemo();
-    engine = new Engine(db);
-    await engine.recover();
+    writer = new CommandQueue(db);
+    writer.ready = true;
     workspaces = new Workspaces(db);
-    if (resetDemo) {
-      for (const email of ['demo1@example.test', 'demo2@example.test']) {
-        const hash = await bcrypt.hash(env.SEED_PASSWORD, 12);
-        const result = await db.pool.query(
-          'INSERT INTO users(id,email,password_hash) VALUES($1,$2,$3) ON CONFLICT(email) DO UPDATE SET password_hash=EXCLUDED.password_hash RETURNING id',
-          [crypto.randomUUID(), email, hash]
-        );
-        await engine.funding(result.rows[0].id, 5_000_000, 'seed:' + email, 10);
-      }
-      await engine.project();
-    }
-    return { app, engine, db };
+    return { app, db, workspaces, writer };
   } catch (e) {
     await db.close().catch(() => {});
     throw e;
@@ -346,13 +311,8 @@ async function start(env = process.env) {
 }
 
 async function stop() {
+  if (writer) { writer.ready = false; await writer.tail; }
   if (workspaces) await workspaces.close();
-  if (engine) {
-    engine.ready = false;
-    await engine.tail;
-    while (engine.projecting) await new Promise((resolve) => setTimeout(resolve, 10));
-    await engine.project();
-  }
   if (db) await db.close();
 }
 if (require.main === module) {

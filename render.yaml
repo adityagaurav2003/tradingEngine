@@ -2,9 +2,10 @@ services:
   - type: web
     name: google-trading-api
     runtime: docker
+    branch: main
     plan: free
     healthCheckPath: /health/ready
-    autoDeployTrigger: off
+    autoDeployTrigger: 'off'
     envVars:
       - key: DATABASE_URL
         sync: false

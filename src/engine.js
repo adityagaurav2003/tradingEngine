@@ -1,6 +1,6 @@
 const crypto = require('crypto');
 const { Book } = require('./book');
-const MAX_QUEUE = 1000;
+const { CommandQueue } = require('./queue');
 const empty = () => ({ usdAvailable: 0, usdReserved: 0, sharesAvailable: 0, sharesReserved: 0 });
 
 function safe(big) {
@@ -27,33 +27,14 @@ function checkBalances(balances) {
         throw Object.assign(new Error('Balance exceeds safe integer range'), { status: 400 });
 }
 
-class Engine {
+class Engine extends CommandQueue {
   constructor(db) {
-    this.db = db;
+    super(db);
     this.book = new Book();
     this.balances = new Map();
     this.orders = new Map();
     this.sequence = 0;
     this.acceptance = 0;
-    this.ready = false;
-    this.pending = 0;
-    this.tail = Promise.resolve();
-    this.projecting = false;
-  }
-
-  queue(work) {
-    if (!this.ready || !this.db.owned)
-      return Promise.reject(Object.assign(new Error('Trading unavailable'), { status: 503 }));
-    if (this.pending >= MAX_QUEUE)
-      return Promise.reject(Object.assign(new Error('Queue full'), { status: 503 }));
-    this.pending++;
-    const result = this.tail.then(work);
-    this.tail = result
-      .catch(() => {})
-      .finally(() => {
-        this.pending--;
-      });
-    return result;
   }
 
   apply(row) {
@@ -82,7 +63,6 @@ class Engine {
       }
     }
     for (const row of await this.db.eventsAfter(this.sequence)) this.apply(row);
-    await this.project();
     this.ready = true;
   }
 
@@ -111,7 +91,6 @@ class Engine {
       };
       this.db.saveSnapshot(this.sequence, state).catch(() => {});
     }
-    setImmediate(() => this.project().catch(() => {}));
     return data.response;
   }
 
@@ -119,25 +98,9 @@ class Engine {
     return this.balances.get(id) || empty();
   }
 
-  async funding(id, cents, commandId, shares = 0) {
-    return this.queue(async () => {
-      const previous = await this.db.direct.query('SELECT data FROM events WHERE command_id=$1', [
-        commandId,
-      ]);
-      if (previous.rowCount) return { ...previous.rows[0].data.response, duplicate: true };
-      const b = { ...this.balance(id) };
-      b.usdAvailable = safe(BigInt(b.usdAvailable) + BigInt(cents));
-      b.sharesAvailable = safe(BigInt(b.sharesAvailable) + BigInt(shares));
-      return this.commit(commandId, 'funding', {
-        balances: { [id]: b },
-        response: { balances: b },
-      });
-    });
-  }
-
   async place(userId, input, commandId) {
     return this.queue(async () => {
-      const prior = await this.db.direct.query('SELECT data FROM events WHERE command_id=$1', [
+      const prior = await this.db.findCommand([
         commandId,
       ]);
       if (prior.rowCount) return { ...prior.rows[0].data.response, duplicate: true };
@@ -260,7 +223,7 @@ class Engine {
 
   async payment(id, userId, cents) {
     return this.queue(async () => {
-      const previous = await this.db.direct.query('SELECT data FROM events WHERE command_id=$1', [
+      const previous = await this.db.findCommand([
         'payment:' + id,
       ]);
       if (previous.rowCount) return { ...previous.rows[0].data.response, duplicate: true };
@@ -274,75 +237,5 @@ class Engine {
     });
   }
 
-  async project() {
-    if (this.projecting) {
-      this.projectionRequested = true;
-      return;
-    }
-    this.projecting = true;
-    try {
-      for (;;) {
-        const client = await this.db.pool.connect();
-        try {
-          await client.query('BEGIN');
-          const cur = await client.query(
-            'SELECT sequence FROM projection_cursor WHERE id=1 FOR UPDATE'
-          );
-          const next = await client.query(
-            'SELECT sequence,data FROM events WHERE sequence>$1 ORDER BY sequence LIMIT 1',
-            [cur.rows[0].sequence]
-          );
-          if (!next.rowCount) {
-            await client.query('COMMIT');
-            break;
-          }
-          const row = next.rows[0],
-            d = row.data;
-          for (const [id, b] of Object.entries(d.balances || {}))
-            await client.query(
-              'INSERT INTO balances(user_id,usd_available,usd_reserved,shares_available,shares_reserved) VALUES($1,$2,$3,$4,$5) ON CONFLICT(user_id) DO UPDATE SET usd_available=$2,usd_reserved=$3,shares_available=$4,shares_reserved=$5',
-              [id, b.usdAvailable, b.usdReserved, b.sharesAvailable, b.sharesReserved]
-            );
-          for (const o of d.orders || [])
-            await client.query(
-              'INSERT INTO orders(id,user_id,side,price_cents,quantity,remaining,status,acceptance_sequence) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(id) DO UPDATE SET remaining=$6,status=$7',
-              [
-                o.id,
-                o.userId,
-                o.side,
-                o.priceCents,
-                o.quantity,
-                o.remaining,
-                o.status,
-                o.acceptanceSequence,
-              ]
-            );
-          for (const t of d.trades || [])
-            await client.query(
-              'INSERT INTO trades(id,buy_order_id,sell_order_id,price_cents,quantity,event_sequence) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT DO NOTHING',
-              [t.id, t.buyOrderId, t.sellOrderId, t.priceCents, t.quantity, row.sequence]
-            );
-          if (d.payment)
-            await client.query(
-              'INSERT INTO payment_events(id,user_id,amount_cents,event_sequence) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',
-              [d.payment.id, d.payment.userId, d.payment.amountCents, row.sequence]
-            );
-          await client.query('UPDATE projection_cursor SET sequence=$1 WHERE id=1', [row.sequence]);
-          await client.query('COMMIT');
-        } catch (e) {
-          await client.query('ROLLBACK').catch(() => {});
-          throw e;
-        } finally {
-          client.release();
-        }
-      }
-    } finally {
-      this.projecting = false;
-      if (this.projectionRequested) {
-        this.projectionRequested = false;
-        setImmediate(() => this.project().catch(() => {}));
-      }
-    }
-  }
 }
 module.exports = { Engine, money };

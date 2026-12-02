@@ -21,36 +21,6 @@ if (process.argv[2] === 'migrate') {
     console.error(e.message);
     process.exitCode = 1;
   });
-} else if (process.argv[2] === 'seed') {
-  // Development-only demo funding. Never run against a production database.
-  const crypto = require('crypto');
-  const bcrypt = require('bcryptjs');
-  const { start, stop } = require('./server');
-  (async () => {
-    if (process.env.NODE_ENV === 'production') throw new Error('Seed disabled in production');
-    const { db, engine } = await start();
-    try {
-      for (const email of ['demo1@example.test', 'demo2@example.test']) {
-        const password = process.env.SEED_PASSWORD;
-        if (!password || password.length < 10)
-          throw new Error('Set SEED_PASSWORD (10+ characters)');
-        const hash = await bcrypt.hash(password, 12);
-        const id = crypto.randomUUID();
-        const result = await db.pool.query(
-          'INSERT INTO users(id,email,password_hash) VALUES($1,$2,$3) ON CONFLICT(email) DO UPDATE SET password_hash=EXCLUDED.password_hash RETURNING id',
-          [id, email, hash]
-        );
-        await engine.funding(result.rows[0].id, 5_000_000, 'seed:' + email, 10);
-      }
-      await engine.project();
-      console.log('Demo accounts funded');
-    } finally {
-      await stop();
-    }
-  })().catch((e) => {
-    console.error(e.message);
-    process.exitCode = 1;
-  });
 } else if (process.argv[2] === 'benchmark') {
   const crypto = require('crypto');
   const { Book } = require('./src/book');
@@ -93,63 +63,37 @@ if (process.argv[2] === 'migrate') {
       memory.push(performance.now() - t);
     }
     report('In-memory match', memory, performance.now() - started);
-    const { db, engine } = await start();
+    const { workspaces, writer } = await start();
     try {
-      const buyer = crypto.randomUUID(),
-        seller = crypto.randomUUID();
-      for (const [id, email] of [
-        [buyer, 'benchmark-buyer'],
-        [seller, 'benchmark-seller'],
-      ])
-        await db.pool.query('INSERT INTO users(id,email,password_hash) VALUES($1,$2,$3)', [
-          id,
-          email + '-' + id + '@example.test',
-          'benchmark-only',
-        ]);
-      await engine.funding(buyer, 10_000_000, 'bench-fund:' + buyer);
-      await engine.funding(seller, 0, 'bench-fund:' + seller, 1000);
+      const { row } = await workspaces.connect('benchmark_' + crypto.randomBytes(6).toString('hex'), 'benchmark-password');
+      const engine = await workspaces.engine(row.id);
+      const buyer = row.buyer_id, seller = row.seller_id;
+      await writer.queue(() => engine.payment('benchmark-funds', buyer, 5_000_000));
       const times = [];
+      const place = (...args) => writer.queue(() => engine.place(...args));
       started = performance.now();
+      // Alternate ownership each pair so the workload can reuse the initial shares.
       for (let i = 0; i < 200; i++) {
         const t = performance.now();
-        if (i % 5 === 4) {
-          const prior = [...engine.orders.values()].find(
-            (o) => o.userId === seller && o.remaining && o.status !== 'CANCELLED'
-          );
-          if (prior) await engine.cancel(seller, prior.id, 'bench-cancel:' + i + ':' + seller);
-          else
-            await engine.place(
-              seller,
-              { side: 'ask', price: 100, quantity: 1 },
-              'bench-sell:' + i + ':' + seller
-            );
-        } else if (i % 2 === 0)
-          await engine.place(
-            seller,
-            { side: 'ask', price: 100, quantity: 1 },
-            'bench-sell:' + i + ':' + seller
-          );
-        else
-          await engine.place(
-            buyer,
-            { side: 'bid', price: 101, quantity: 1 },
-            'bench-buy:' + i + ':' + buyer
-          );
+        const reverse = Math.floor(i / 2) % 2 === 1;
+        const sell = reverse ? buyer : seller;
+        const buy = reverse ? seller : buyer;
+        await place(i % 2 ? buy : sell,
+          { side: i % 2 ? 'bid' : 'ask', price: i % 2 ? 101 : 100, quantity: 1 },
+          'bench:' + i + ':' + buyer);
         times.push(performance.now() - t);
       }
       for (let batch = 0; batch < 10; batch++)
-        await Promise.all(
-          Array.from({ length: 10 }, async (_, j) => {
-            const i = batch * 10 + j,
-              t = performance.now();
-            await engine.place(
-              j % 2 ? buyer : seller,
-              { side: j % 2 ? 'bid' : 'ask', price: j % 2 ? 101 : 100, quantity: 1 },
-              'bench-concurrent:' + i + ':' + buyer
-            );
-            times.push(performance.now() - t);
-          })
-        );
+        await Promise.all(Array.from({ length: 10 }, async (_, j) => {
+          const t = performance.now();
+          const reverse = batch % 2 === 1;
+          const sell = reverse ? buyer : seller;
+          const buy = reverse ? seller : buyer;
+          await place(j % 2 ? buy : sell,
+            { side: j % 2 ? 'bid' : 'ask', price: j % 2 ? 101 : 100, quantity: 1 },
+            'bench-batch:' + batch + ':' + j + ':' + buyer);
+          times.push(performance.now() - t);
+        }));
       report('Durable command', times, performance.now() - started);
     } finally {
       await stop();
@@ -159,6 +103,6 @@ if (process.argv[2] === 'migrate') {
     process.exitCode = 1;
   });
 } else {
-  console.error('Usage: node tools.js <migrate|seed|benchmark>');
+  console.error('Usage: node tools.js <migrate|benchmark>');
   process.exitCode = 1;
 }

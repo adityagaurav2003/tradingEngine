@@ -17,7 +17,6 @@ services:
     environment:
       DATABASE_URL: postgres://trading:trading@db:5432/trading
       DIRECT_DATABASE_URL: postgres://trading:trading@db:5432/trading
-      DEMO_RESET_ON_START: "true"
     ports: ["10000:10000"]
     depends_on:
       db: {condition: service_healthy}

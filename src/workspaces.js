@@ -2,10 +2,6 @@ const crypto = require('crypto');
 const bcrypt = require('bcryptjs');
 const { Engine } = require('./engine');
 
-class WorkspaceEngine extends Engine {
-  async project() {} // Orders, trades and balances are persisted in workspace_events.
-}
-
 class Workspaces {
   constructor(db) {
     this.db = db;
@@ -76,7 +72,7 @@ class Workspaces {
       );
       const adapter = {
         get owned() { return db.owned; },
-        direct: { query: (_sql, [key]) => prior(key) },
+        findCommand: ([key]) => prior(key),
         append: async (key, kind, data) => {
           if (!db.owned) throw Object.assign(new Error('Trading unavailable'), { status: 503 });
           let result;
@@ -109,7 +105,7 @@ class Workspaces {
           'UPDATE workspaces SET snapshot_sequence=$2,snapshot_state=$3 WHERE id=$1 AND snapshot_sequence<$2', [id, sequence, state]
         ),
       };
-      const engine = new WorkspaceEngine(adapter);
+      const engine = new Engine(adapter);
       await engine.recover();
       engine.inUse = 1;
       this.engines.set(id, engine);

@@ -1,5 +1,6 @@
 const accounts = { buyer: null, seller: null };
 const orders = [];
+let depositAttempt = null;
 const $ = (id) => document.getElementById(id);
 const usd = (value) =>
   new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(value);
@@ -240,6 +241,31 @@ $('order-form').addEventListener('submit', async (event) => {
   } finally {
     button.disabled = false;
   }
+});
+
+$('deposit-form').addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const name = $('deposit-account').value;
+  const account = accounts[name];
+  if (!account) return announce('Connect your accounts first.', true);
+  const amount = Number($('deposit-amount').value);
+  if (!depositAttempt || depositAttempt.userId !== account.userId || depositAttempt.amount !== amount)
+    depositAttempt = { userId: account.userId, amount, key: crypto.randomUUID() };
+  const button = event.submitter;
+  button.disabled = true;
+  try {
+    const result = await api('/deposit', {
+      method: 'POST',
+      headers: { ...headers(account), 'Content-Type': 'application/json', 'Idempotency-Key': depositAttempt.key },
+      body: JSON.stringify({ amount }),
+    });
+    depositAttempt = null;
+    $('deposit-result').textContent = `${result.duplicate ? 'Already credited' : 'Deposit credited'}: ${usd(amount)} to ${name}. Payment ID: ${result.paymentId}`;
+    announce(`${name === 'buyer' ? 'Buyer' : 'Seller'} deposit confirmed.`);
+    await refreshBalances();
+  } catch (error) {
+    announce(`${error.message} Retry with the same account and amount if needed.`, true);
+  } finally { button.disabled = false; }
 });
 
 $('quote-form').addEventListener('submit', async (event) => {

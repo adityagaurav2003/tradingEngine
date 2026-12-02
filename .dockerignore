@@ -1,6 +1,7 @@
 node_modules
 .npm-cache
 .env
+.env.*
 .git
 coverage
 *.test.js
